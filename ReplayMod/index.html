@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Silksong Replay</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Space+Mono:wght@400;700&family=Spectral:ital,wght@0,300;0,400;1,300&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════════
+     IMPORT SCREEN
+═══════════════════════════════════════════════════ -->
+<div id="import-screen">
+
+  <div class="logo">
+    <div class="diamond"></div>
+    Silksong Replay
+    <div class="diamond"></div>
+  </div>
+  <p class="tagline">:3</p>
+
+  <div class="drop-zone" id="drop-zone">
+
+    <label class="field-label" for="paste-input">Replay String</label>
+    <textarea id="paste-input"
+      placeholder="Paste room/scene data, or just Ctrl+V anywhere…"
+      spellcheck="false" autocomplete="off"></textarea>
+
+    <div class="drop-divider">or</div>
+
+    <div class="file-drop-area">
+      <input type="file" id="file-input" accept=".rtmc,.rtm3,.txt">
+      <div class="file-drop-text">
+      <div class="drop-primary">Drop a <strong>.rtmc</strong> file here, or click to browse</div>
+      <div class="drop-secondary">
+        Exported files are saved in:<br>
+        <code>BepInEx\plugins\ReplayTimerMod\export</code>
+      </div>
+    </div>
+    </div>
+
+    <div class="drop-actions">
+      <button class="btn btn-accent" id="load-btn">Load</button>
+    </div>
+    <p class="error-line" id="error-line"></p>
+
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     VIEWER SCREEN
+═══════════════════════════════════════════════════ -->
+<div id="viewer-screen">
+
+  <!-- Top bar -->
+  <div class="top-bar">
+    <div class="top-bar-logo">
+      <div class="diamond"></div>Silksong Replay
+    </div>
+    <div class="top-bar-sep"></div>
+    <div class="top-bar-stats" id="top-stats"></div>
+    <div class="top-bar-actions">
+      <button class="btn btn-sm btn-ghost" id="reset-btn">↩ New</button>
+    </div>
+  </div>
+
+  <!-- Three-column body -->
+  <div class="viewer-body">
+
+    <!-- Scene list -->
+    <div class="scene-list" id="scene-list">
+      <div class="col-header">Scenes</div>
+    </div>
+
+    <!-- Entry list -->
+    <div class="entry-list" id="entry-list">
+      <div class="entry-list-header">
+        <span class="entry-list-scene" id="entry-list-scene">Select a scene</span>
+        <button class="btn btn-sm" id="export-scene-btn" disabled>Download scene</button>
+      </div>
+    </div>
+
+    <!-- Detail panel -->
+    <div class="detail-panel">
+
+      <div class="detail-empty" id="detail-empty">
+        <div class="detail-empty-diamond"></div>
+        Select a replay to view its path
+      </div>
+
+      <div class="detail-content" id="detail-content" style="display:none">
+        <div class="detail-scene-label" id="d-scene"></div>
+        <div class="detail-route"       id="d-route"></div>
+        <div class="detail-time"        id="d-time"></div>
+        <div class="detail-meta"        id="d-meta"></div>
+        <div class="section-label">Path</div>
+        <canvas id="viz" width="900" height="380"></canvas>
+        <div class="viz-legend">
+          <div class="legend-item"><div class="legend-dot" style="background:#6aad84"></div>Start</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#c9a46b"></div>End</div>
+        </div>
+        <div class="detail-actions">
+          <button class="btn btn-accent btn-sm" id="detail-link-btn">Copy Entry Link</button>
+          <button class="btn btn-sm"            id="detail-copy-str-btn">Copy String</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Share / export bar -->
+  <div class="share-bar">
+    <button class="btn btn-accent btn-sm" id="dl-all-btn"   disabled>Download all replays</button>
+    <button class="btn btn-sm"            id="dl-scene-btn" disabled>Download scene</button>
+  </div>
+
+</div>
+
+<!-- Scripts: pako first, then our modules in dependency order -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+<script src="decoder.js"></script>
+<script src="encoder.js"></script>
+<script src="viz.js"></script>
+<script src="app.js"></script>
+
+</body>
+</html>

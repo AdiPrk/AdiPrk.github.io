@@ -12,13 +12,17 @@
     return;
   }
 
+  const isIOS =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
   // -------------------------------
   // Config
   // -------------------------------
   const CONFIG = {
-    DENSITY_DIVISOR: 3400,
-    MIN_PARTICLES: 6000,
-    MAX_PARTICLES: 20000,
+    DENSITY_DIVISOR: 500,
+    MIN_PARTICLES: 1000,
+    MAX_PARTICLES: 4000,
 
     DEPTH: 800,
 
@@ -84,12 +88,6 @@
   }
   const fastCos = (x) => fastSin(x + Math.PI * 0.5);
 
-  function rotate2(x, y, ang) {
-    const c = fastCos(ang);
-    const s = fastSin(ang);
-    return [x * c - y * s, x * s + y * c];
-  }
-
   function makeRNG(seed) {
     let s = seed >>> 0;
     return () => {
@@ -112,6 +110,67 @@
   }
 
   // -------------------------------
+  // No-allocation math helpers
+  // -------------------------------
+  function rotate2Out(x, y, ang, out, o = 0) {
+    const c = fastCos(ang);
+    const s = fastSin(ang);
+    out[o + 0] = x * c - y * s;
+    out[o + 1] = x * s + y * c;
+  }
+
+  function evalPatternOut(x, y, t, p, out) {
+    const a = fastSin((x * p.freq + y * (p.freq * 0.77) + t * p.speed) * TAU);
+    const b = fastSin((x * p.freq2 - y * (p.freq2 * 0.91) - t * p.speed2) * TAU);
+    const c = fastCos((x * (p.freq * 0.63) + y * (p.freq2 * 0.58) + t * (p.speed * 0.7)) * TAU);
+
+    const dx = a * 0.14 + c * 0.09;
+    const dy = b * 0.14 - c * 0.09;
+
+    const band = clamp(0.5 + 0.5 * (a * 0.45 + b * 0.45 + c * 0.3), 0, 1);
+    const s0 = clamp(0.5 + 0.5 * a, 0, 1);
+    const s1 = clamp(0.5 + 0.5 * b, 0, 1);
+
+    out[0] = dx * p.amp;
+    out[1] = dy * p.amp2;
+    out[2] = band;
+    out[3] = s0;
+    out[4] = s1;
+  }
+
+  function evalSingleOut(nx, ny, t, out5, tmp4) {
+    const p = patternParams;
+
+    rotate2Out(nx, ny, p.rot0, tmp4, 0);
+    rotate2Out(nx, ny, p.rot1, tmp4, 2);
+
+    const x = lerp(tmp4[0], tmp4[2], 0.42);
+    const y = lerp(tmp4[1], tmp4[3], 0.42);
+
+    evalPatternOut(x, y, t, p, out5);
+  }
+
+  function projectToScreenOut(x, y, z, out3) {
+    const distToCam = Math.max(1e-3, camDist - z);
+    const persp = pointScale / distToCam;
+    out3[0] = camCenterX + (x - camCenterX) * persp;
+    out3[1] = camCenterY + (y - camCenterY) * persp;
+    out3[2] = persp;
+  }
+
+  function paletteOut(h, band, s0, s1, out3) {
+    const t = clamp((h - 0.45) / 0.22, 0, 1);
+
+    const bright = 0.68 + 0.58 * band;
+    const modR = 0.9 + 0.14 * (s0 - 0.5);
+    const modG = 0.9 + 0.14 * (s1 - 0.5);
+
+    out3[0] = clamp(lerp(0.56, 0.97, t) * bright * modR, 0, 1);
+    out3[1] = clamp(lerp(0.93, 0.56, t) * bright * modG, 0, 1);
+    out3[2] = clamp(lerp(1.0, 1.0, t) * (0.9 + 0.14 * bright), 0, 1);
+  }
+
+  // -------------------------------
   // THREE.js state
   // -------------------------------
   let renderer, camera, scene, geom, mat, points;
@@ -120,56 +179,56 @@
   let particleCount = 0;
 
   // =======================================================
-// Debug HUD
-// =======================================================
-const DBG = {
-  root: null,
-  fpsEl: null,
-  msEl: null,
-  particlesEl: null,
-  dprEl: null,
+  // Debug HUD
+  // =======================================================
+  const DBG = {
+    root: null,
+    fpsEl: null,
+    msEl: null,
+    particlesEl: null,
+    dprEl: null,
 
-  acc: 0,
-  frames: 0,
-  fpsSmooth: 0,
-  msSmooth: 0,
-  updateEvery: 0.25,
-};
+    acc: 0,
+    frames: 0,
+    fpsSmooth: 0,
+    msSmooth: 0,
+    updateEvery: 0.25,
+  };
 
-function setupDebugHUD() {
-  DBG.root = document.getElementById("debug-hud");
-  if (!DBG.root) return;
+  function setupDebugHUD() {
+    DBG.root = document.getElementById("debug-hud");
+    if (!DBG.root) return;
 
-  DBG.fpsEl = document.getElementById("dbg-fps");
-  DBG.msEl = document.getElementById("dbg-ms");
-  DBG.particlesEl = document.getElementById("dbg-particles");
-  DBG.dprEl = document.getElementById("dbg-dpr");
+    DBG.fpsEl = document.getElementById("dbg-fps");
+    DBG.msEl = document.getElementById("dbg-ms");
+    DBG.particlesEl = document.getElementById("dbg-particles");
+    DBG.dprEl = document.getElementById("dbg-dpr");
 
-  if (DBG.particlesEl) DBG.particlesEl.textContent = `${particleCount.toLocaleString()}`;
-  if (DBG.dprEl) DBG.dprEl.textContent = `${(window.devicePixelRatio || 1).toFixed(2)}`;
-}
-
-function updateDebugHUD(dt, particleCount) {
-  if (!DBG.root) return;
-
-  DBG.acc += dt;
-  DBG.frames++;
-
-  const ms = dt * 1000;
-  DBG.msSmooth = DBG.msSmooth ? (DBG.msSmooth * 0.9 + ms * 0.1) : ms;
-
-  if (DBG.acc >= DBG.updateEvery) {
-    const fps = DBG.frames / DBG.acc;
-    DBG.fpsSmooth = DBG.fpsSmooth ? (DBG.fpsSmooth * 0.85 + fps * 0.15) : fps;
-
-    if (DBG.fpsEl) DBG.fpsEl.textContent = `${DBG.fpsSmooth.toFixed(1)}`;
-    if (DBG.msEl) DBG.msEl.textContent = `${DBG.msSmooth.toFixed(1)} ms`;
     if (DBG.particlesEl) DBG.particlesEl.textContent = `${particleCount.toLocaleString()}`;
-
-    DBG.frames = 0;
-    DBG.acc = 0;
+    if (DBG.dprEl) DBG.dprEl.textContent = `${(renderer ? renderer.getPixelRatio() : (window.devicePixelRatio || 1)).toFixed(2)}`;
   }
-}
+
+  function updateDebugHUD(dt, particleCount) {
+    if (!DBG.root) return;
+
+    DBG.acc += dt;
+    DBG.frames++;
+
+    const ms = dt * 1000;
+    DBG.msSmooth = DBG.msSmooth ? (DBG.msSmooth * 0.9 + ms * 0.1) : ms;
+
+    if (DBG.acc >= DBG.updateEvery) {
+      const fps = DBG.frames / DBG.acc;
+      DBG.fpsSmooth = DBG.fpsSmooth ? (DBG.fpsSmooth * 0.85 + fps * 0.15) : fps;
+
+      if (DBG.fpsEl) DBG.fpsEl.textContent = `${DBG.fpsSmooth.toFixed(1)}`;
+      if (DBG.msEl) DBG.msEl.textContent = `${DBG.msSmooth.toFixed(1)} ms`;
+      if (DBG.particlesEl) DBG.particlesEl.textContent = `${particleCount.toLocaleString()}`;
+
+      DBG.frames = 0;
+      DBG.acc = 0;
+    }
+  }
 
   // base uniform grid (world space pixels, y = screen-down)
   let baseX = new Float32Array(0);
@@ -186,8 +245,14 @@ function updateDebugHUD(dt, particleCount) {
   // cached camera constants for projection math
   let camCenterX = 0;
   let camCenterY = 0;
-  let camDist = 1; // camera.position.z
-  let pointScale = 1; // (h/2)/tan(fov/2)
+  let camDist = 1;
+  let pointScale = 1;
+
+  // reusable temporaries (avoid allocations in the hot loop)
+  const tmpRot = new Float32Array(4);
+  const tmpEval = new Float32Array(5);
+  const tmpProj = new Float32Array(3);
+  const tmpRGB = new Float32Array(3);
 
   function setupCanvasStyleFallback() {
     const cs = getComputedStyle(canvas);
@@ -214,7 +279,8 @@ function updateDebugHUD(dt, particleCount) {
       powerPreference: "high-performance",
     });
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const DPR_CAP = isIOS ? 1.0 : 2.0;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP));
     renderer.setClearAlpha(0);
 
     camera = new THREE.PerspectiveCamera(54, 1, 0.1, 14000);
@@ -244,67 +310,90 @@ function updateDebugHUD(dt, particleCount) {
     geom.setAttribute("color", colAttr);
     geom.setAttribute("size", sizAttr);
 
+    const vertexShader = `
+      attribute float size;
+      attribute vec4 color;
+
+      varying vec4 vColor;
+      varying float vDepth01;
+
+      uniform float uPixelRatio;
+      uniform float uDepth;
+      uniform float uPointScale;
+      uniform float uMinDist;
+      uniform float uMinPointPx;
+      uniform float uMaxPointPx;
+
+      void main() {
+        vColor = color;
+        vDepth01 = (position.z / uDepth) * 0.5 + 0.5;
+
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+
+        float dist = max(uMinDist, -mv.z);
+        float persp = uPointScale / dist;
+
+        float px = size * 2.05 * uPixelRatio * persp;
+        float minPx = uMinPointPx * uPixelRatio;
+        float maxPx = uMaxPointPx * uPixelRatio;
+
+        gl_PointSize = clamp(px, minPx, maxPx);
+      }
+    `;
+
+    const fragmentShaderFull = `
+      varying vec4 vColor;
+      varying float vDepth01;
+      uniform float uDepthAlpha;
+
+      void main() {
+        vec2 p = gl_PointCoord - vec2(0.5);
+        float r2 = dot(p,p);
+
+        float core = smoothstep(0.12, 0.0, r2);
+        float mid  = smoothstep(0.34, 0.0, r2) * 0.58;
+        float halo = smoothstep(0.98, 0.0, r2) * 0.16;
+        float mask = clamp(core + mid + halo, 0.0, 1.0);
+
+        float depthFade = mix(1.0 - uDepthAlpha, 1.0 + uDepthAlpha, vDepth01);
+
+        vec3 rgb = pow(vColor.rgb, vec3(0.93));
+        gl_FragColor = vec4(rgb, vColor.a * mask * depthFade);
+      }
+    `;
+
+    const fragmentShaderIOS = `
+      varying vec4 vColor;
+      varying float vDepth01;
+      uniform float uDepthAlpha;
+
+      void main() {
+        vec2 p = gl_PointCoord - vec2(0.5);
+        float r2 = dot(p,p);
+
+        float mask = smoothstep(0.25, 0.0, r2);
+        float depthFade = mix(1.0 - uDepthAlpha, 1.0 + uDepthAlpha, vDepth01);
+
+        gl_FragColor = vec4(vColor.rgb, vColor.a * mask * depthFade);
+      }
+    `;
+
     mat = new THREE.ShaderMaterial({
       transparent: true,
       depthTest: false,
       depthWrite: false,
       blending: CONFIG.BLENDING === "normal" ? THREE.NormalBlending : THREE.AdditiveBlending,
-      vertexShader: `
-        attribute float size;
-        attribute vec4 color;
-
-        varying vec4 vColor;
-        varying float vDepth01;
-
-        uniform float uPixelRatio;
-        uniform float uDepth;
-        uniform float uPointScale;
-        uniform float uMinDist;
-        uniform float uMinPointPx;
-
-        void main() {
-          vColor = color;
-          vDepth01 = (position.z / uDepth) * 0.5 + 0.5;
-
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mv;
-
-          float dist = max(uMinDist, -mv.z);
-          float persp = uPointScale / dist;
-
-          float px = size * 2.05 * uPixelRatio * persp;
-          float minPx = uMinPointPx * uPixelRatio;
-
-          gl_PointSize = max(px, minPx);
-        }
-      `,
-      fragmentShader: `
-        varying vec4 vColor;
-        varying float vDepth01;
-        uniform float uDepthAlpha;
-
-        void main() {
-          vec2 p = gl_PointCoord - vec2(0.5);
-          float r2 = dot(p,p);
-
-          float core = smoothstep(0.12, 0.0, r2);
-          float mid  = smoothstep(0.34, 0.0, r2) * 0.58;
-          float halo = smoothstep(0.98, 0.0, r2) * 0.16;
-          float mask = clamp(core + mid + halo, 0.0, 1.0);
-
-          float depthFade = mix(1.0 - uDepthAlpha, 1.0 + uDepthAlpha, vDepth01);
-
-          vec3 rgb = pow(vColor.rgb, vec3(0.93));
-          gl_FragColor = vec4(rgb, vColor.a * mask * depthFade);
-        }
-      `,
+      vertexShader,
+      fragmentShader: isIOS ? fragmentShaderIOS : fragmentShaderFull,
       uniforms: {
-        uPixelRatio: { value: 1.0 },
+        uPixelRatio: { value: renderer.getPixelRatio() },
         uDepth: { value: CONFIG.DEPTH },
         uDepthAlpha: { value: CONFIG.Z_ALPHA_VARIATION },
         uPointScale: { value: 1.0 },
         uMinDist: { value: 240.0 },
         uMinPointPx: { value: CONFIG.MIN_POINT_PX },
+        uMaxPointPx: { value: isIOS ? 28.0 : 64.0 },
       },
     });
 
@@ -334,8 +423,21 @@ function updateDebugHUD(dt, particleCount) {
   }
 
   function resize() {
-    renderer.setSize(window.innerWidth, window.innerHeight, true);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+
+    renderer.setSize(w, h, true);
     syncCameraToPixels();
+
+    if (mat) {
+      mat.uniforms.uPixelRatio.value = renderer.getPixelRatio();
+      mat.uniforms.uDepth.value = CONFIG.DEPTH;
+      mat.uniforms.uDepthAlpha.value = CONFIG.Z_ALPHA_VARIATION;
+      mat.uniforms.uMinPointPx.value = CONFIG.MIN_POINT_PX;
+      mat.uniforms.uMaxPointPx.value = isIOS ? 28.0 : 64.0;
+    }
+
+    if (DBG.dprEl) DBG.dprEl.textContent = `${renderer.getPixelRatio().toFixed(2)}`;
   }
 
   // -------------------------------
@@ -344,7 +446,14 @@ function updateDebugHUD(dt, particleCount) {
   function computeParticleCount() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    let n = Math.floor((w * h) / CONFIG.DENSITY_DIVISOR);
+
+    const dpr = renderer ? renderer.getPixelRatio() : (window.devicePixelRatio || 1);
+    const dprScale = 1 / (dpr * dpr);
+
+    let n = Math.floor((w * h) / CONFIG.DENSITY_DIVISOR * dprScale);
+
+    if (isIOS) n = Math.floor(n * 0.75);
+
     return clamp(n, CONFIG.MIN_PARTICLES, CONFIG.MAX_PARTICLES);
   }
 
@@ -396,7 +505,6 @@ function updateDebugHUD(dt, particleCount) {
         pSize[idx] = 0.55 + Math.pow(s, 1.6) * 1.15 + (s > 0.992 ? 1.1 : 0.0);
         pHue[idx] = 0.52 + (s - 0.5) * 0.12;
 
-        // mouse offsets start at 0
         mOX[idx] = 0;
         mOY[idx] = 0;
 
@@ -406,6 +514,8 @@ function updateDebugHUD(dt, particleCount) {
 
     buildPoints();
     syncCameraToPixels();
+
+    if (DBG.particlesEl) DBG.particlesEl.textContent = `${particleCount.toLocaleString()}`;
   }
 
   // -------------------------------
@@ -433,39 +543,6 @@ function updateDebugHUD(dt, particleCount) {
 
   let patternParams = makePatternParams();
 
-  function evalPattern(x, y, t, p) {
-    const a = fastSin((x * p.freq + y * (p.freq * 0.77) + t * p.speed) * TAU);
-    const b = fastSin((x * p.freq2 - y * (p.freq2 * 0.91) - t * p.speed2) * TAU);
-    const c = fastCos((x * (p.freq * 0.63) + y * (p.freq2 * 0.58) + t * (p.speed * 0.7)) * TAU);
-
-    const dx = a * 0.14 + c * 0.09;
-    const dy = b * 0.14 - c * 0.09;
-
-    const band = clamp(0.5 + 0.5 * (a * 0.45 + b * 0.45 + c * 0.3), 0, 1);
-    const s0 = clamp(0.5 + 0.5 * a, 0, 1);
-    const s1 = clamp(0.5 + 0.5 * b, 0, 1);
-
-    return [dx, dy, band, s0, s1];
-  }
-
-  function evalSingle(nx, ny, t) {
-    const p = patternParams;
-
-    // keep your "dual-rot" flavor
-    const [x0, y0] = rotate2(nx, ny, p.rot0);
-    const [x1, y1] = rotate2(nx, ny, p.rot1);
-
-    const x = lerp(x0, x1, 0.42);
-    const y = lerp(y0, y1, 0.42);
-
-    // (kept, but now actually used for bounds safety)
-    const id = clamp(CONFIG.PATTERN_ID | 0, 0, PATTERN_COUNT - 1);
-    void id; // placeholder for future multi-pattern switch without lint noise
-
-    const r = evalPattern(x, y, t, p);
-    return [r[0] * p.amp, r[1] * p.amp2, r[2], r[3], r[4]];
-  }
-
   // -------------------------------
   // Mouse input (SCREEN coordinates)
   // -------------------------------
@@ -481,36 +558,6 @@ function updateDebugHUD(dt, particleCount) {
     { passive: true }
   );
   window.addEventListener("pointerleave", () => (mouse.has = false), { passive: true });
-
-  // -------------------------------
-  // Color palette
-  // -------------------------------
-  function palette(h, band, s0, s1) {
-    const t = clamp((h - 0.45) / 0.22, 0, 1);
-
-    const bright = 0.68 + 0.58 * band;
-    const modR = 0.9 + 0.14 * (s0 - 0.5);
-    const modG = 0.9 + 0.14 * (s1 - 0.5);
-
-    const r = lerp(0.56, 0.97, t) * bright * modR;
-    const g = lerp(0.93, 0.56, t) * bright * modG;
-    const b = lerp(1.0, 1.0, t) * (0.9 + 0.14 * bright);
-
-    return [clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)];
-  }
-
-  // -------------------------------
-  // Projection helper (FAST)
-  // -------------------------------
-  function projectToScreen(x, y, z) {
-    const distToCam = Math.max(1e-3, camDist - z);
-    const persp = pointScale / distToCam;
-    return [
-      camCenterX + (x - camCenterX) * persp,
-      camCenterY + (y - camCenterY) * persp,
-      persp,
-    ];
-  }
 
   // -------------------------------
   // Animation
@@ -531,6 +578,9 @@ function updateDebugHUD(dt, particleCount) {
     const w = window.innerWidth;
     const h = window.innerHeight;
 
+    const invW = 1 / Math.max(1, w);
+    const invH = 1 / Math.max(1, h);
+
     const depth = CONFIG.DEPTH;
     const invDepth = 1 / depth;
 
@@ -540,12 +590,6 @@ function updateDebugHUD(dt, particleCount) {
 
     const dispBase = prefersReducedMotion ? CONFIG.DISP_PX * 0.55 : CONFIG.DISP_PX;
     const dispNear = prefersReducedMotion ? CONFIG.DISP_PX_NEAR * 0.55 : CONFIG.DISP_PX_NEAR;
-
-    // uniforms that can change
-    mat.uniforms.uPixelRatio.value = renderer.getPixelRatio();
-    mat.uniforms.uDepth.value = depth;
-    mat.uniforms.uDepthAlpha.value = CONFIG.Z_ALPHA_VARIATION;
-    mat.uniforms.uMinPointPx.value = CONFIG.MIN_POINT_PX;
 
     const baseA = prefersReducedMotion ? CONFIG.BASE_ALPHA * 0.7 : CONFIG.BASE_ALPHA;
     const depthAlphaVar = CONFIG.Z_ALPHA_VARIATION;
@@ -567,30 +611,35 @@ function updateDebugHUD(dt, particleCount) {
       const by = baseY[i];
       let z = baseZ[i];
 
-      // Pattern inputs (NDC-ish)
-      const nx0 = (bx / Math.max(1, w)) * 2 - 1;
-      const ny0 = (by / Math.max(1, h)) * 2 - 1;
-      const [nx, ny] = rotate2(nx0, ny0, rot);
+      const nx0 = (bx * invW) * 2 - 1;
+      const ny0 = (by * invH) * 2 - 1;
 
-      const [dxN, dyN, band, s0, s1] = evalSingle(nx, ny, time);
+      rotate2Out(nx0, ny0, rot, tmpRot, 0);
+      evalSingleOut(tmpRot[0], tmpRot[1], time, tmpEval, tmpRot);
 
-      // Depth wobble (visual only)
+      const dxN = tmpEval[0];
+      const dyN = tmpEval[1];
+      const band = tmpEval[2];
+      const s0 = tmpEval[3];
+      const s1 = tmpEval[4];
+
       const seed = pSeed[i];
       z += (seed - 0.5) * 18.0 * fastSin(time * 0.25 + seed * 6.0);
 
       const z01 = (z * invDepth) * 0.5 + 0.5;
 
-      // world-space displacement (px)
       const ampPx = lerp(dispBase, dispNear, 1.0 - z01);
       const basePathX = bx + dxN * ampPx;
       const basePathY = by + dyN * ampPx;
 
-      // Project current world pos (including current mouse offset) to screen for correct targeting
       const worldX = basePathX + mOX[i];
       const worldY = basePathY + mOY[i];
-      const [sx, sy, persp] = projectToScreen(worldX, worldY, z);
+      projectToScreenOut(worldX, worldY, z, tmpProj);
 
-      // Desired mouse offset (computed in SCREEN, then converted to WORLD)
+      const sx = tmpProj[0];
+      const sy = tmpProj[1];
+      const persp = tmpProj[2];
+
       let targetOX = 0;
       let targetOY = 0;
 
@@ -605,7 +654,7 @@ function updateDebugHUD(dt, particleCount) {
           const uy = dym / d;
 
           const f = 1.0 - d / R;
-          const fall = f * f * (3 - 2 * f); // smoothstep-ish
+          const fall = f * f * (3 - 2 * f);
 
           const pushS = pushMaxScreen * fall;
 
@@ -623,24 +672,24 @@ function updateDebugHUD(dt, particleCount) {
         }
       }
 
-      // Lerp world offsets
       const hasTarget = targetOX !== 0 || targetOY !== 0;
       const t = mouseHas && hasTarget ? tFollow : tReturn;
 
       mOX[i] = lerp(mOX[i], mouseHas && hasTarget ? targetOX : 0, t);
       mOY[i] = lerp(mOY[i], mouseHas && hasTarget ? targetOY : 0, t);
 
-      // final world position
       const x = basePathX + mOX[i];
       const y = basePathY + mOY[i];
 
-      // write buffers (flip y for camera)
       const i3 = i * 3;
       positions[i3 + 0] = x;
       positions[i3 + 1] = -y;
       positions[i3 + 2] = z;
 
-      const [rr, gg, bb] = palette(pHue[i], band, s0, s1);
+      paletteOut(pHue[i], band, s0, s1, tmpRGB);
+      const rr = tmpRGB[0];
+      const gg = tmpRGB[1];
+      const bb = tmpRGB[2];
 
       const depthFade = lerp(1.0 - depthAlphaVar, 1.0 + depthAlphaVar, z01);
       const sparkle = 0.86 + 0.22 * (0.5 + 0.5 * fastSin(time * 0.3 + seed * 10.0));
@@ -660,10 +709,7 @@ function updateDebugHUD(dt, particleCount) {
     geom.attributes.color.needsUpdate = true;
     geom.attributes.size.needsUpdate = true;
 
-    renderer.setRenderTarget(null);
-    renderer.clear(true, true, true);
     renderer.render(scene, camera);
-
     requestAnimationFrame(animate);
   }
 
@@ -691,70 +737,10 @@ function updateDebugHUD(dt, particleCount) {
   // -------------------------------
   setupThree();
   resize();
-  initParticles(); // includes buildPoints + syncCameraToPixels
+  initParticles();
   setupDebugHUD();
   requestAnimationFrame(animate);
 })();
-
-// =======================================================
-// Scramble Text Effect (KEEP EXACTLY AS-IS)
-// =======================================================
-
-const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%^&*()_+";
-
-function instantScramble(element) {
-  const originalText = element.dataset.value;
-  let iterations = 0;
-
-  element.style.visibility = "visible";
-
-  const length = originalText.length;
-  const step = Math.max(1, Math.ceil(length / 15));
-
-  const interval = setInterval(() => {
-    element.innerText = originalText
-      .split("")
-      .map((letter, index) => {
-        if (letter === " " || letter === "\n") return letter;
-        if (index < iterations) return originalText[index];
-        return chars[Math.floor(Math.random() * chars.length)];
-      })
-      .join("");
-
-    if (iterations >= length) {
-      clearInterval(interval);
-      element.innerText = originalText;
-    }
-
-    iterations += step;
-  }, 20);
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  const targets = document.querySelectorAll(
-    "h1, h2, h3, p:not(.link-text), .tags span, .showcase-btn, .contact-btn, .bio-text"
-  );
-
-  targets.forEach((el) => {
-    el.dataset.value = el.innerText;
-    el.style.visibility = "hidden";
-  });
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          const target = entry.target;
-          instantScramble(target);
-          observer.unobserve(target);
-        }
-      });
-    },
-    { threshold: 0.1 }
-  );
-
-  targets.forEach((el) => observer.observe(el));
-});
 
 function setDebugHUDVisible(on) {
   const el = document.getElementById("debug-hud");
@@ -762,7 +748,7 @@ function setDebugHUDVisible(on) {
   el.style.display = on ? "block" : "none";
 }
 
-setDebugHUDVisible(false);
+setDebugHUDVisible(true);
 
 window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
