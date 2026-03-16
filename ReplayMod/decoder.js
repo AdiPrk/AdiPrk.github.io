@@ -109,41 +109,53 @@ function decodeRTM3Binary(u8arr) {
 
 // ── Base64 -> Uint8Array ───────────────────────────────────────
 function b64ToU8(str) {
-  const raw = atob(str.trim());
+  const raw = atob(str);
   const out = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
   return out;
 }
 
-// ── Decode a full share string (RTMC or RTM3) ─────────────────
-// Returns an array of room objects, each with a ._blob for re-encoding.
-function decodeShareString(str) {
-  const decompressed = pako.inflateRaw(b64ToU8(str.trim()));
+// ── Inflate and parse one base64 blob ────────────────────────
+function decodeBlob(b64) {
+  const decompressed = pako.inflateRaw(b64ToU8(b64));
 
   if (matchMagic(decompressed, MAGIC_RTMC)) {
-    const r   = new BinaryReader(decompressed);
-    r.bytes(4); // magic
+    const r = new BinaryReader(decompressed);
+    r.bytes(4);
     const ver = r.u8();
     if (ver !== VER_RTMC)
       throw new Error(`Unsupported RTMC version 0x${ver.toString(16)}`);
-
     const count = r.i32();
     if (count < 0 || count > 100_000) throw new Error(`Implausible count: ${count}`);
-
     return Array.from({ length: count }, () => {
       const blobLen = r.i32();
       const blob    = r.bytes(blobLen);
       const room    = decodeRTM3Binary(blob);
-      room._blob    = blob.slice(); // stable copy for re-encoding
+      room._blob    = blob.slice();
       return room;
     });
   }
 
   if (matchMagic(decompressed, MAGIC_RTM3)) {
-    const room  = decodeRTM3Binary(decompressed);
-    room._blob  = decompressed.slice();
+    const room = decodeRTM3Binary(decompressed);
+    room._blob = decompressed.slice();
     return [room];
   }
 
   throw new Error('Unknown format — expected RTM3 or RTMC');
+}
+
+// ── Decode a share string or .rtmc.txt file contents ─────────
+// Works for:
+//   • A single share string (clipboard, URL hash)
+//   • A pasted or file-loaded .rtmc.txt (multiple blobs, any line format)
+//
+// .rtmc.txt files contain one independently-padded base64 blob per room.
+// Stripping whitespace concatenates them, putting '=' mid-string which atob()
+// rejects. The split on '='→data-char isolates blobs without caring about
+// line separators (blank lines, single newlines, or none).
+function decodeShareString(str) {
+  const raw    = str.replace(/\s+/g, '');
+  const chunks = raw.split(/(?<==)(?=[A-Za-z0-9+/])/).filter(s => s.length > 0);
+  return chunks.flatMap(chunk => decodeBlob(chunk));
 }
