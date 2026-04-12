@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QR Code Generator Pro</title>
+    
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.1);
+            text-align: center;
+            max-width: 400px;
+            width: 100%;
+        }
+
+        h2 {
+            color: #333;
+            margin-top: 0;
+            margin-bottom: 20px;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 15px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            font-size: 16px;
+            box-sizing: border-box;
+            transition: border-color 0.3s;
+        }
+
+        input[type="text"]:focus {
+            outline: none;
+            border-color: #007BFF;
+        }
+
+        button {
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background-color 0.3s, transform 0.1s;
+            font-weight: bold;
+            width: 100%;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        .btn-primary {
+            background-color: #007BFF;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background-color: #0056b3;
+        }
+
+        .btn-secondary {
+            background-color: #e2e8f0;
+            color: #333;
+            margin-top: 10px;
+            width: 48%; /* For side-by-side buttons */
+        }
+
+        .btn-secondary:hover {
+            background-color: #cbd5e1;
+        }
+
+        #qrcode {
+            margin-top: 25px;
+            display: flex;
+            justify-content: center;
+            min-height: 200px;
+        }
+
+        #qrcode img {
+            border: 1px solid #eee;
+            padding: 10px;
+            border-radius: 8px;
+            background: #fff;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.05);
+        }
+
+        /* Hidden by default, shown when QR is generated */
+        .action-buttons {
+            display: none; 
+            justify-content: space-between;
+            margin-top: 20px;
+        }
+        
+        .toast {
+            color: #28a745;
+            font-size: 14px;
+            margin-top: 10px;
+            min-height: 20px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h2>QR Code Generator</h2>
+        <input type="text" id="urlInput" placeholder="Enter URL or text...">
+        <button class="btn-primary" onclick="generateQR()">Generate QR Code</button>
+        
+        <div id="qrcode"></div>
+        <div id="toastMessage" class="toast"></div>
+
+        <div class="action-buttons" id="actionButtons">
+            <button class="btn-secondary" onclick="copyQR()">Copy Image</button>
+            <button class="btn-secondary" onclick="downloadQR()">Download</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    
+    <script>
+        function generateQR() {
+            const urlInput = document.getElementById("urlInput").value.trim();
+            const qrcodeContainer = document.getElementById("qrcode");
+            const actionButtons = document.getElementById("actionButtons");
+            const toast = document.getElementById("toastMessage");
+
+            // Reset UI
+            qrcodeContainer.innerHTML = "";
+            toast.innerText = "";
+            actionButtons.style.display = "none";
+
+            if (!urlInput) {
+                alert("Please enter a valid URL or text.");
+                return;
+            }
+
+            // Generate the new QR code
+            new QRCode(qrcodeContainer, {
+                text: urlInput,
+                width: 200,
+                height: 200,
+                colorDark : "#000000",
+                colorLight : "#ffffff",
+                correctLevel : QRCode.CorrectLevel.H 
+            });
+
+            // Show action buttons after a brief delay to ensure render is complete
+            setTimeout(() => {
+                actionButtons.style.display = "flex";
+            }, 100);
+        }
+
+        // Feature: Copy QR Code to Clipboard
+        async function copyQR() {
+            const canvas = document.querySelector('#qrcode canvas');
+            const toast = document.getElementById("toastMessage");
+            
+            if (!canvas) {
+                alert("No QR code found to copy.");
+                return;
+            }
+
+            try {
+                canvas.toBlob(async function(blob) {
+                    const item = new ClipboardItem({ "image/png": blob });
+                    await navigator.clipboard.write([item]);
+                    toast.innerText = "✓ QR Code copied to clipboard!";
+                    setTimeout(() => toast.innerText = "", 3000); // Clear message after 3s
+                });
+            } catch (err) {
+                alert("Failed to copy. Your browser might not support this feature.");
+                console.error(err);
+            }
+        }
+
+        // Feature: Download QR Code as PNG
+        function downloadQR() {
+            const canvas = document.querySelector('#qrcode canvas');
+            if (!canvas) {
+                alert("No QR code found to download.");
+                return;
+            }
+            
+            const imageURI = canvas.toDataURL("image/png");
+            const link = document.createElement("a");
+            link.href = imageURI;
+            link.download = "qrcode.png";
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        // Allow pressing "Enter" to trigger generation
+        document.getElementById("urlInput").addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                generateQR();
+            }
+        });
+    </script>
+
+</body>
+</html>
